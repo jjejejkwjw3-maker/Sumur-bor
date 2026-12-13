@@ -1,0 +1,71 @@
+name: Render video
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "draft = uji coba cepat (kecil). final = penuh 1080x1920"
+        type: choice
+        options: [draft, final]
+        default: draft
+permissions:
+  contents: write
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    env:
+      TEKNIKA_GL: swangle
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Pasang alat
+        shell: bash
+        run: |
+          unzip -q sumur-bor.zip
+          sudo apt-get update -qq
+          for p in libnss3 libdbus-1-3 libatk1.0-0t64 libatk-bridge2.0-0t64 libasound2t64 libxrandr2 libxkbcommon0 libxfixes3 libxcomposite1 libxdamage1 libgbm1 libcups2t64 libcairo2 libpango-1.0-0; do sudo apt-get install -y -qq "$p" || true; done
+          pip install numpy scipy pillow faster-whisper
+          cd sumur-bor && npm install --no-audit --no-fund --loglevel=error
+      - name: Cek tipe (hanya informasi)
+        working-directory: sumur-bor
+        continue-on-error: true
+        shell: bash
+        run: npx tsc --noEmit 2>&1 | head -40 | tee -a "$GITHUB_WORKSPACE/log.txt" >> "$GITHUB_STEP_SUMMARY"
+      - name: Suara, waktu kata, musik, efek
+        working-directory: sumur-bor
+        shell: bash
+        run: |
+          {
+            python tools/vo.py input/vo-asli.wav
+            python tools/align.py --script input/naskah.txt
+            python tools/rencana-musik.py
+            python tools/score.py
+            python tools/sfx.py public/sfx
+          } 2>&1 | tee -a "$GITHUB_WORKSPACE/log.txt"
+      - name: Render
+        working-directory: sumur-bor
+        shell: bash
+        run: |
+          if [ "${{ inputs.mode }}" = "final" ]; then
+            node -e "const f='src/project.json',fs=require('fs'),p=JSON.parse(fs.readFileSync(f));p.needsStoryboard=false;p.needsSound=false;fs.writeFileSync(f,JSON.stringify(p,null,2))"
+            node tools/render.mjs --concurrency 2 2>&1 | tee -a "$GITHUB_WORKSPACE/log.txt"
+          else
+            node tools/render.mjs --draft --concurrency 2 2>&1 | tee -a "$GITHUB_WORKSPACE/log.txt"
+          fi
+      - name: Terbitkan ke Releases
+        working-directory: sumur-bor
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          f=$(ls -t out/sumur-bor-v*.mp4 out/draft-sumur-bor-v*.mp4 2>/dev/null | head -1)
+          gh release create "video-${{ inputs.mode }}-${{ github.run_number }}" "$f" --repo "${{ github.repository }}" --title "Video sumur bor (${{ inputs.mode }})" --notes "Ketuk file .mp4 di bawah untuk mengunduh."
+      - name: Ringkasan galat
+        if: failure()
+        shell: bash
+        run: tail -n 80 "$GITHUB_WORKSPACE/log.txt" >> "$GITHUB_STEP_SUMMARY"
