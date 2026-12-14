@@ -3,9 +3,9 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "draft = uji coba cepat (kecil). final = penuh 1080x1920"
+        description: "draft = 540x960 (±1 jam). sedang = 810x1440 (±2-3 jam). final = 1080x1920 (±4-5 jam)"
         type: choice
-        options: [draft, final]
+        options: [draft, sedang, final]
         default: draft
 permissions:
   contents: write
@@ -57,19 +57,31 @@ jobs:
         working-directory: sumur-bor
         shell: bash
         run: |
-          if [ "${{ inputs.mode }}" = "final" ]; then
-            node -e "const f='src/project.json',fs=require('fs'),p=JSON.parse(fs.readFileSync(f));p.needsStoryboard=false;p.needsSound=false;fs.writeFileSync(f,JSON.stringify(p,null,2))"
-            node tools/render.mjs --concurrency 2 2>&1 | tee -a "$GITHUB_WORKSPACE/log.txt"
-          else
+          if [ "${{ inputs.mode }}" = "draft" ]; then
             node tools/render.mjs --draft --concurrency 2 2>&1 | tee -a "$GITHUB_WORKSPACE/log.txt"
+          else
+            node -e "const f='src/project.json',fs=require('fs'),p=JSON.parse(fs.readFileSync(f));p.needsStoryboard=false;p.needsSound=false;fs.writeFileSync(f,JSON.stringify(p,null,2))"
+            if [ "${{ inputs.mode }}" = "sedang" ]; then
+              node tools/render.mjs --scale 0.75 --concurrency 2 2>&1 | tee -a "$GITHUB_WORKSPACE/log.txt"
+            else
+              node tools/render.mjs --concurrency 2 2>&1 | tee -a "$GITHUB_WORKSPACE/log.txt"
+            fi
           fi
+      - name: Simpan cadangan video
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: video-${{ inputs.mode }}
+          path: sumur-bor/out/*.mp4
+          if-no-files-found: warn
       - name: Terbitkan ke Releases
         working-directory: sumur-bor
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          f=$(ls -t out/sumur-bor-v*.mp4 out/draft-sumur-bor-v*.mp4 2>/dev/null | head -1)
+          f=$(find out -maxdepth 1 -name '*.mp4' -print | head -1)
+          echo "berkas: $f"
           gh release create "video-${{ inputs.mode }}-${{ github.run_number }}" "$f" --repo "${{ github.repository }}" --title "Video sumur bor (${{ inputs.mode }})" --notes "Ketuk file .mp4 di bawah untuk mengunduh."
       - name: Ringkasan galat
         if: failure()
